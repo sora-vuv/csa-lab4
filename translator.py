@@ -1,10 +1,27 @@
-"""Parse Lisp forms and string literals."""
+"""Translate a small Lisp into 32-bit load/store instructions."""
 
+import argparse
 import re
 from dataclasses import dataclass
+from pathlib import Path
+
+from isa import FP, INPUT, MASK, OUTPUT, RA, SIZE, SP, WORD, Image, Op, encode
 
 TOKEN = re.compile(r'\s+|;[^\n]*|[()]|"(?:[^"\\\n]|\\.)*"|[^\s();"]+')
 NAME = re.compile(r"[a-zA-Z_][a-zA-Z0-9_-]*")
+BINARY = {
+    "+": Op.ADD,
+    "-": Op.SUB,
+    "*": Op.MUL,
+    "mulh": Op.MULH,
+    "/": Op.DIV,
+    "%": Op.REM,
+    "=": Op.EQ,
+    "<": Op.SLT,
+    "u<": Op.SLTU,
+    "store8": Op.SB,
+    "store32": Op.SW,
+}
 
 
 @dataclass(frozen=True)
@@ -63,3 +80,226 @@ def literal(text: str) -> bytes:
             data.extend(char.encode("ascii"))
     data.append(0)
     return bytes(data)
+
+
+def require(node: Form, count: int) -> None:
+    if len(node.items) != count + 1:
+        raise ValueError(f"expected {count} operands at {node.at}")
+
+
+class Compiler:
+    def __init__(self) -> None:
+        self.code: list[int] = []
+        self.debug: list[str] = []
+        self.data = bytearray(4)
+        self.locals: dict[str, int] = {}
+        self.loops: list[tuple[int, list[int]]] = []
+        self.slots = 0
+
+    @property
+    def pc(self) -> int:
+        return 4 * len(self.code)
+
+    def emit(self, node: Form, op: Op, d: int = 0, a: int = 0, b: int = 0, *, imm: int = 0) -> int:
+        self.debug.append(node.at)
+        self.code.append(encode(op, d, a, b, imm=imm))
+        return len(self.code) - 1
+
+    def patch(self, index: int, target: int) -> None:
+        if target >= SIZE:
+            raise ValueError("address out of range")
+        self.code[index] |= target
+
+    def alloc(self, value: bytes, align: int = 1) -> int:
+        self.data.extend(bytes(-len(self.data) % align))
+        addr = len(self.data)
+        if addr + len(value) > INPUT:
+            raise ValueError("static data exceeds RAM")
+        self.data.extend(value)
+        return addr
+
+    def slot(self) -> int:
+        self.slots += 1
+        return -4 * self.slots
+
+    def compile(self, program: list[Form]) -> Image:
+        if not program:
+            raise ValueError("missing main expression")
+        self.emit(program[0], Op.JAL, imm=8)
+        self.emit(program[-1], Op.HALT)
+        self.function((), tuple(program))
+        code = b"".join(WORD.pack(word) for word in self.code)
+        return Image(code, bytes(self.data), tuple(self.debug))
+
+    def function(self, params: tuple[str, ...], body: tuple[Form, ...]) -> None:
+        self.locals = {name: 8 + 4 * i for i, name in enumerate(params)}
+        self.slots = 0
+        start, end = body[0], body[-1]
+        self.emit(start, Op.LI, 12, imm=8)
+        self.emit(start, Op.SUB, SP, SP, 12)
+        self.emit(start, Op.SW, FP, SP)
+        self.emit(start, Op.SW, RA, SP, imm=4)
+        self.emit(start, Op.ADD, FP, SP, 0)
+        reserve = self.emit(start, Op.LI, 12)
+        self.emit(start, Op.SUB, SP, SP, 12)
+        self.sequence(body, 2)
+        self.patch(reserve, 4 * self.slots)
+        self.emit(end, Op.ADD, 1, 2, 0)
+        self.emit(end, Op.ADD, SP, FP, 0)
+        self.emit(end, Op.LW, FP, SP)
+        self.emit(end, Op.LW, RA, SP, imm=4)
+        self.emit(end, Op.LI, 12, imm=8)
+        self.emit(end, Op.ADD, SP, SP, 12)
+        self.emit(end, Op.JR, a=RA)
+
+    def sequence(self, nodes: tuple[Form, ...], dst: int) -> None:
+        if not nodes:
+            raise ValueError("empty body")
+        for node in nodes:
+            self.expr(node, dst)
+
+    def atom(self, node: Form, dst: int) -> None:
+        token = node.text
+        if token in self.locals:
+            self.emit(node, Op.LW, dst, FP, imm=self.locals[token])
+        elif token.startswith('"'):
+            self.emit(node, Op.LI, dst, imm=self.alloc(literal(token)))
+        elif re.fullmatch(r"-?[0-9]+", token):
+            value = int(token)
+            if not -(1 << 31) <= value <= MASK:
+                raise ValueError(f"literal out of range at {node.at}")
+            if 0 <= value < SIZE:
+                self.emit(node, Op.LI, dst, imm=value)
+            else:
+                addr = self.alloc(WORD.pack(value & MASK), 4)
+                self.emit(node, Op.LI, dst, imm=addr)
+                self.emit(node, Op.LW, dst, dst)
+        else:
+            raise ValueError(f"unbound variable at {node.at}")
+
+    def binary(self, node: Form, op: Op, dst: int) -> None:
+        require(node, 2)
+        self.expr(node.items[1], dst)
+        left, right = dst, dst + 1
+        if dst == 10:
+            saved = self.slot()
+            self.emit(node, Op.SW, dst, FP, imm=saved)
+            self.expr(node.items[2], dst)
+            self.emit(node, Op.LW, 11, FP, imm=saved)
+            left, right = 11, dst
+        else:
+            self.expr(node.items[2], right)
+        if op in (Op.SB, Op.SW):
+            self.emit(node, op, right, left)
+            if dst != right:
+                self.emit(node, Op.ADD, dst, right, 0)
+        else:
+            self.emit(node, op, dst, left, right)
+
+    def binding(self, node: Form, dst: int) -> None:
+        if len(node.items) < 3 or node.items[1].text != "(":
+            raise ValueError(f"bad let at {node.at}")
+        local: dict[str, int] = {}
+        for pair in node.items[1].items:
+            if len(pair.items) != 2:
+                raise ValueError(f"bad binding at {pair.at}")
+            name = pair.items[0].name()
+            if name in local:
+                raise ValueError(f"duplicate binding at {pair.at}")
+            self.expr(pair.items[1], dst)
+            local[name] = self.slot()
+            self.emit(pair, Op.SW, dst, FP, imm=local[name])
+        outer = self.locals
+        self.locals = outer | local
+        self.sequence(node.items[2:], dst)
+        self.locals = outer
+
+    def expr(self, node: Form, dst: int) -> None:
+        if node.text != "(":
+            self.atom(node, dst)
+            return
+        if not node.items:
+            raise ValueError(f"empty expression at {node.at}")
+        name = node.items[0].text
+        args = node.items[1:]
+        if name in BINARY:
+            self.binary(node, BINARY[name], dst)
+        elif name == "let":
+            self.binding(node, dst)
+        elif name == "setq":
+            require(node, 2)
+            var = args[0].name()
+            if var not in self.locals:
+                raise ValueError(f"unknown variable {var} at {node.at}")
+            self.expr(args[1], dst)
+            self.emit(node, Op.SW, dst, FP, imm=self.locals[var])
+        elif name == "progn":
+            self.sequence(args, dst)
+        elif name == "if":
+            if len(args) not in (2, 3):
+                raise ValueError(f"invalid if at {node.at}")
+            self.expr(args[0], dst)
+            skip = self.emit(node, Op.BZ, a=dst)
+            self.expr(args[1], dst)
+            done = self.emit(node, Op.JMP)
+            self.patch(skip, self.pc)
+            if len(args) == 3:
+                self.expr(args[2], dst)
+            else:
+                self.emit(node, Op.LI, dst)
+            self.patch(done, self.pc)
+        elif name == "loop":
+            start = self.pc
+            self.loops.append((dst, []))
+            self.sequence(args, dst)
+            self.emit(node, Op.JMP, imm=start)
+            for branch in self.loops.pop()[1]:
+                self.patch(branch, self.pc)
+        elif name == "return":
+            require(node, 1)
+            if not self.loops:
+                raise ValueError(f"return outside loop at {node.at}")
+            dest, exits = self.loops[-1]
+            self.expr(args[0], dest)
+            exits.append(self.emit(node, Op.JMP))
+        elif name == "buffer":
+            require(node, 1)
+            size = int(args[0].text)
+            if not 0 < size <= INPUT:
+                raise ValueError(f"bad buffer size at {node.at}")
+            self.emit(node, Op.LI, dst, imm=self.alloc(bytes(size), 4))
+        elif name == "read-byte":
+            require(node, 0)
+            self.emit(node, Op.LI, 11, imm=INPUT)
+            self.emit(node, Op.LBU, dst, 11)
+        elif name == "write-byte":
+            require(node, 1)
+            self.expr(args[0], dst)
+            self.emit(node, Op.LI, 11, imm=OUTPUT)
+            self.emit(node, Op.SB, dst, 11)
+        elif name in ("load8", "load32"):
+            require(node, 1)
+            self.expr(args[0], dst)
+            self.emit(node, Op.LBU if name == "load8" else Op.LW, dst, dst)
+        else:
+            raise ValueError(f"undefined function {name} at {node.at}")
+
+
+def source_of(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
+def translate(source: str) -> Image:
+    return Compiler().compile(parse(source))
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path)
+    parser.add_argument("binary", type=Path)
+    args = parser.parse_args()
+    translate(source_of(args.source)).write(args.binary)
+
+
+if __name__ == "__main__":
+    main()
