@@ -22,10 +22,20 @@ def execute(name: str, stdin: bytes, expected: bytes, rest: bytes = b"") -> None
         assert cpu.dp.reg[SP] == INPUT
 
 
+def test_line_limits() -> None:
+    prompt = b"What is your name?\n"
+    for name in (b"", b"Alice", b"A" * 63):
+        execute("hello_user_name", name + b"\n", prompt + b"Hello, " + name + b"!\n")
+    execute("hello_user_name", b"A" * 64 + b"\n", prompt + b"Name too long\n", b"\n")
+
+
 def test_stream() -> None:
     execute("cat", b"", b"")
     data = bytes(range(256)) * 32
     execute("cat", data, data)
+    execute("hello", b"", b"Hello, world!\n")
+    execute("expressions", b"", b"T 2 10 13\n")
+    execute("fib", b"6\n", b"8\n")
 
 
 @pytest.mark.parametrize(
@@ -34,7 +44,9 @@ def test_stream() -> None:
         ("(let ((x 3)) (+ (let ((x 4) (y x)) (+ x y)) x))", 10),
         ("(if 0 (read-byte) 3)", 3),
         ("(let ((x 0)) (+ (setq x 5) x))", 10),
+        ("(defun g (a b) (+ a b)) (+ 5 (loop (g 2 (return 6))))", 11),
         ("(+ 7 (loop (return (* 3 (loop (return 2))))))", 13),
+        ("(defun g (x) (+ x 3)) (+ (g 2) (* (g 3) (g 4)))", 47),
         ("(+ 1 " * 20 + "2" + ")" * 20, 22),
         ("(let ((p (buffer 4))) (store32 p -1) (store8 (+ p 1) 0) (load32 p))", 0xFFFF00FF),
     ],

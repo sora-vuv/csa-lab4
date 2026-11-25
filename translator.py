@@ -22,6 +22,20 @@ BINARY = {
     "store8": Op.SB,
     "store32": Op.SW,
 }
+SPECIAL = {
+    "let",
+    "setq",
+    "if",
+    "loop",
+    "return",
+    "progn",
+    "buffer",
+    "read-byte",
+    "write-byte",
+    "load8",
+    "load32",
+    "defun",
+}
 
 
 @dataclass(frozen=True)
@@ -92,6 +106,8 @@ class Compiler:
         self.code: list[int] = []
         self.debug: list[str] = []
         self.data = bytearray(4)
+        self.functions: dict[str, tuple[tuple[str, ...], tuple[Form, ...]]] = {}
+        self.calls: list[tuple[int, str]] = []
         self.locals: dict[str, int] = {}
         self.loops: list[tuple[int, list[int]]] = []
         self.slots = 0
@@ -123,11 +139,34 @@ class Compiler:
         return -4 * self.slots
 
     def compile(self, program: list[Form]) -> Image:
-        if not program:
+        main: list[Form] = []
+        for node in program:
+            if not node.items or node.items[0].text != "defun":
+                main.append(node)
+                continue
+            if len(node.items) < 4 or node.items[2].text != "(":
+                raise ValueError(f"bad defun at {node.at}")
+            name = node.items[1].name()
+            params = tuple(p.name() for p in node.items[2].items)
+            if name in self.functions or name in SPECIAL or name in BINARY or len(set(params)) != len(params):
+                raise ValueError(f"duplicate or reserved name at {node.at}")
+            self.functions[name] = params, node.items[3:]
+
+        if not main:
             raise ValueError("missing main expression")
-        self.emit(program[0], Op.JAL, imm=8)
-        self.emit(program[-1], Op.HALT)
-        self.function((), tuple(program))
+        self.emit(main[0], Op.JAL, imm=8)
+        self.emit(main[-1], Op.HALT)
+        self.function((), tuple(main))
+        # Calls discovered while compiling a function may add more functions.
+        addresses: dict[str, int] = {}
+        i = 0
+        while i < len(self.calls):
+            index, name = self.calls[i]
+            if name not in addresses:
+                addresses[name] = self.pc
+                self.function(*self.functions[name])
+            self.patch(index, addresses[name])
+            i += 1
         code = b"".join(WORD.pack(word) for word in self.code)
         return Image(code, bytes(self.data), tuple(self.debug))
 
@@ -195,6 +234,34 @@ class Compiler:
                 self.emit(node, Op.ADD, dst, right, 0)
         else:
             self.emit(node, op, dst, left, right)
+
+    def call(self, node: Form, name: str, dst: int) -> None:
+        if name not in self.functions:
+            raise ValueError(f"undefined function {name} at {node.at}")
+        args = node.items[1:]
+        require(node, len(self.functions[name][0]))
+        # Slots keep SP stable if return exits a loop in the middle of an argument.
+        live = [(reg, self.slot()) for reg in range(2, dst)]
+        for reg, slot in live:
+            self.emit(node, Op.SW, reg, FP, imm=slot)
+        slots = []
+        for arg in args:
+            self.expr(arg, dst)
+            slots.append(self.slot())
+            self.emit(arg, Op.SW, dst, FP, imm=slots[-1])
+        if args:
+            self.emit(node, Op.LI, 12, imm=4 * len(args))
+            self.emit(node, Op.SUB, SP, SP, 12)
+            for i, slot in enumerate(slots):
+                self.emit(node, Op.LW, 11, FP, imm=slot)
+                self.emit(node, Op.SW, 11, SP, imm=i * 4)
+        self.calls.append((self.emit(node, Op.JAL), name))
+        if args:
+            self.emit(node, Op.LI, 12, imm=4 * len(args))
+            self.emit(node, Op.ADD, SP, SP, 12)
+        for reg, slot in live:
+            self.emit(node, Op.LW, reg, FP, imm=slot)
+        self.emit(node, Op.ADD, dst, 1, 0)
 
     def binding(self, node: Form, dst: int) -> None:
         if len(node.items) < 3 or node.items[1].text != "(":
@@ -282,11 +349,15 @@ class Compiler:
             self.expr(args[0], dst)
             self.emit(node, Op.LBU if name == "load8" else Op.LW, dst, dst)
         else:
-            raise ValueError(f"undefined function {name} at {node.at}")
+            self.call(node, name, dst)
 
 
 def source_of(path: Path) -> str:
-    return path.read_text(encoding="utf-8")
+    source = path.read_text(encoding="utf-8")
+    if source.startswith('(include "io.lisp")\n'):
+        library = path.with_name("io.lisp").read_text(encoding="utf-8")
+        return source.partition("\n")[2] + "\n" + library
+    return source
 
 
 def translate(source: str) -> Image:

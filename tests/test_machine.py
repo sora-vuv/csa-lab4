@@ -1,8 +1,11 @@
+import sys
 from pathlib import Path
 
 import pytest
 
+import machine
 import microcode as mc
+import translator
 from isa import INPUT, MASK, MEMORY, OUTPUT, RA, SP, WORD, Image, Op, encode, mnemonic, read_image
 from machine import ControlUnit
 
@@ -118,3 +121,21 @@ def test_invalid_access() -> None:
     bad = cpu_with(0xFF000000)
     bad.run(10)
     assert bad.reason == "ILLEGAL"
+
+
+def test_cli(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsysbinary: pytest.CaptureFixture[bytes]
+) -> None:
+    binary = tmp_path / "hello.bin"
+    log = tmp_path / "cpu.log"
+    stdin = tmp_path / "empty"
+    stdin.write_bytes(b"")
+    monkeypatch.setattr(sys, "argv", ["translator.py", "examples/hello.lisp", str(binary)])
+    translator.main()
+    monkeypatch.setattr(sys, "argv", ["machine.py", str(binary), str(stdin), "--log", str(log)])
+    machine.main()
+    assert capsysbinary.readouterr().out == b"Hello, world!\n"
+    trace = log.read_text(encoding="utf-8")
+    assert "OUT 48" in trace
+    assert '(puts "Hello, world!' in trace
+    assert trace.endswith("HALT ticks=891 instructions=259\n")
