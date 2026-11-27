@@ -29,6 +29,32 @@ def test_line_limits() -> None:
     execute("hello_user_name", b"A" * 64 + b"\n", prompt + b"Name too long\n", b"\n")
 
 
+@pytest.mark.parametrize(
+    "values", [[], [1], [-2, -1, 1, 3], [5, 4, 3, 2, 1], [4, -3, 4, 1, -2147483648, 2147483647]]
+)
+def test_sort(values: list[int]) -> None:
+    stdin = " ".join(map(str, [*values, 0])) + "\n"
+    execute("sort", stdin.encode(), (" ".join(map(str, sorted(values))) + "\n").encode())
+
+
+def test_array_capacity() -> None:
+    execute("sort", b"1 " * 255 + b"0\n", b"1 " * 254 + b"1\n")
+    execute("sort", b"1 " * 256 + b"0\n", b"Array too long\n", b"0\n")
+
+
+@pytest.mark.parametrize(
+    ("numbers", "result"),
+    [
+        (b"1 -1 2 1\n", b"4 0\n"),
+        (b"1 3 2 7\n", b"3 10\n"),
+        (b"-1 -1 0 1\n", b"0 0\n"),
+        (b"0 2147483647 0 1\n", b"0 -2147483648\n"),
+    ],
+)
+def test_add64(numbers: bytes, result: bytes) -> None:
+    execute("add64", numbers, result)
+
+
 def test_stream() -> None:
     execute("cat", b"", b"")
     data = bytes(range(256)) * 32
