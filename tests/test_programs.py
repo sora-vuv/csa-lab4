@@ -22,7 +22,69 @@ def execute(name: str, stdin: bytes, expected: bytes, rest: bytes = b"") -> None
         assert cpu.dp.reg[SP] == INPUT
 
 
+@pytest.mark.parametrize(
+    ("stdin", "expected"),
+    [
+        ("2 2 10 3 5", "1024 243"),
+        ("3 5 0 0 5 10 2", "1 0 100"),
+        ("1 7 1", "7"),
+        ("4 2 3 3 4 5 0 10 1", "8 81 1 10"),
+        ("2 -2 3 -2 4", "-8 16"),
+        ("1 5 -1", "-1"),
+        ("0", "-1"),
+        ("-3", "-1"),
+        ("2 2 3 5 -1", "-1"),
+        ("2 2 3 2 31", "-858993460"),
+        ("1 0 0", "1"),
+        ("3 -2 31 2147483647 1 -2147483648 1", "-2147483648 2147483647 -2147483648"),
+        ("2 -1 3 -858993460 1", "-1 -858993460"),
+        ("1 -2147483648 2", "-858993460"),
+        ("1 46341 2", "-858993460"),
+        ("2 -1 2147483647 1 2000000000", "-1 1"),
+        ("1025", "-858993460"),
+    ],
+)
+def test_powers(stdin: str, expected: str) -> None:
+    execute("power_many", (stdin + "\n").encode(), (expected + "\n").encode())
+
+
+def test_power_stops_at_count_and_first_error() -> None:
+    execute("power_many", b"1 3 2 7 7\n", b"9\n", b"7 7\n")
+    execute("power_many", b"2 2 40 3 40\n", b"-858993460\n", b"3 40\n")
+
+
+@pytest.mark.parametrize(
+    ("pattern", "text", "expected"),
+    [
+        ("a*c", "abc", 1),
+        ("a?c", "abc", 1),
+        ("a?c", "abbc", 0),
+        ("*.txt", "file.txt", 1),
+        ("", "", 1),
+        ("", "abc", 0),
+        ("*", "", 1),
+        ("*a", "bbb", 0),
+        ("*.txt", "file.txtx", 0),
+        ("a*b*c", "axxbyyc", 1),
+        ("a*a*a", "aaaaaaaaaa", 1),
+        ("a*c", "ac", 1),
+        ("?", "", 0),
+        ("**?*", "x", 1),
+        ("[a]", "a", 0),
+        ("a b", "a b", 1),
+        ("?a", "Aa", 1),
+        ("?" * 31, "a" * 31, 1),
+        ("*a" * 11 + "z", "a" * 26, 0),
+    ],
+)
+def test_glob(pattern: str, text: str, expected: int) -> None:
+    execute("glob_match", f"{pattern}\n{text}\n".encode(), f"{expected}\n".encode())
+
+
 def test_line_limits() -> None:
+    execute("glob_match", b"abc\nabc\nNext line", b"1\n", b"Next line")
+    execute("glob_match", b"A" * 32 + b"\nabc\n", b"-858993460\n", b"\nabc\n")
+    execute("glob_match", b"a*\n" + b"B" * 32 + b"\n", b"-858993460\n", b"\n")
     prompt = b"What is your name?\n"
     for name in (b"", b"Alice", b"A" * 63):
         execute("hello_user_name", name + b"\n", prompt + b"Hello, " + name + b"!\n")
