@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1460 840" width="1460" height="840" role="img">
+<title>Тракт данных  /  слово 32 бита</title>
+<desc>Два входа чтения регистров, выход АЛУ и регистр адреса. Память данных и порты используют одну шину. Возврат результата через мультиплексор WB.</desc>
+<defs>
+  <marker id="arr" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4 L0 8 Z" fill="#173c55"/></marker>
+  <marker id="ctl" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4 L0 8 Z" fill="#a54a0b"/></marker>
+</defs>
+<style>
+  text{font-family:Arial,sans-serif;font-size:19px;fill:#15374f}
+  .hd{font-weight:bold;font-size:30px}
+  .txt{font-size:19px}
+  .port{font-family:Consolas,monospace;font-size:18px}
+  .label{font-size:20px;font-weight:bold}
+  .teal{font-weight:bold;fill:#086155;font-size:19px}
+  .sig{font-family:Consolas,monospace;fill:#9f4308;font-size:18px;font-weight:bold}
+  .sub{fill:#425e70;font-size:17px}
+  .block,.mem,.mux,.alu{stroke:#204d70;stroke-width:2.4;fill:#eaf3fa}
+  .mem{stroke:#167869;fill:#e1f5ef}
+  .mux{stroke:#5a4883;fill:#f1edfc}
+  .alu{stroke:#204d70;fill:#eaf3fa}
+  .rule{stroke:#b3c9d5;stroke-width:1.5;fill:none}
+  .wire,.ctrl,.bus{stroke:#173c55;stroke-width:2.6;fill:none;stroke-linejoin:round;marker-end:url(#arr)}
+  .ctrl{stroke:#a54a0b;stroke-width:2.1;stroke-dasharray:6 4;marker-end:url(#ctl)}
+  .bus{marker-end:none}
+</style>
+<rect width="1460" height="840" fill="#fff"/>
+<text class="hd" x="44" y="53" text-anchor="start">DataPath</text>
+<text class="txt" x="265" y="53" text-anchor="start">Тракт данных  /  слово 32 бита</text>
+<path d="M908 45H970" class="wire"/>
+<text class="sub" x="985" y="51" text-anchor="start">данные и адреса</text>
+<path d="M1160 45H1222" class="ctrl"/>
+<text class="sub" x="1238" y="51" text-anchor="start">управление</text>
+<path d="M44 81H1416" class="rule"/>
+<!-- Register addresses and writeback destination -->
+<rect x="252" y="213" width="218" height="292" rx="6" class="block"/>
+<text class="label" x="361" y="313" text-anchor="middle">Регистры</text>
+<text class="port" x="361" y="341" text-anchor="middle">16 x 32</text>
+<text class="sub" x="361" y="367" text-anchor="middle">r0 = 0</text>
+<text class="port" x="268" y="255" text-anchor="start">a</text>
+<text class="port" x="268" y="320" text-anchor="start">b</text>
+<text class="port" x="268" y="445" text-anchor="start">d</text>
+<text class="port" x="453" y="268" text-anchor="end">A</text>
+<text class="port" x="453" y="397" text-anchor="end">B</text>
+<text class="port" x="357" y="489" text-anchor="middle">WD</text>
+<text class="sig" x="360" y="155" text-anchor="middle">REG_IN</text><path d="M360 162V212" class="ctrl"/>
+<text class="port" x="44" y="255" text-anchor="start">IR.a</text>
+<path d="M100 249H251" class="wire"/>
+<path d="M135 266 l60 16 v67 l-60 16 Z" class="mux"/>
+<text class="label" x="165" y="321" text-anchor="middle">B</text>
+<text class="port" x="43" y="295" text-anchor="start">IR.b</text>
+<text class="port" x="44" y="349" text-anchor="start">IR.d</text>
+<path d="M100 289H134" class="wire"/>
+<path d="M100 343H134" class="wire"/>
+<path d="M195 314H251" class="wire"/>
+<path d="M165 210V240Q182 249 165 258V273" class="ctrl"/>
+<text class="sig" x="165" y="199" text-anchor="middle">WRITE</text>
+<path d="M135 389 l60 16 v67 l-60 16 Z" class="mux"/>
+<text class="label" x="165" y="445" text-anchor="middle">D</text>
+<text class="port" x="44" y="417" text-anchor="start">IR.d</text>
+<text class="port" x="44" y="471" text-anchor="start">15</text>
+<path d="M100 411H134" class="wire"/>
+<path d="M100 465H134" class="wire"/>
+<path d="M195 438H251" class="wire"/>
+<text class="sig" x="165" y="548" text-anchor="middle">LINK</text>
+<path d="M165 529V481" class="ctrl"/>
+<!-- Arithmetic and addressing -->
+<path d="M609 191L787 253V398L609 461V366L647 326L609 286Z" class="alu"/>
+<text class="label" x="716" y="307" text-anchor="middle">АЛУ</text>
+<text class="port" x="716" y="338" text-anchor="middle">R, Z</text>
+<text class="sub" x="716" y="368" text-anchor="middle">32 бита</text>
+<path d="M470 261H608" class="wire"/>
+<path d="M470 390H608" class="wire"/>
+<circle cx="529" cy="390" r="4.2" fill="#173c55"/>
+<text class="port" x="550" y="134" text-anchor="middle">IR.imm16</text>
+<path d="M550 145V172H661V208" class="wire"/>
+<text class="sig" x="742" y="143" text-anchor="middle">ALU[3:0]</text><path d="M742 150V236" class="ctrl"/>
+<path d="M787 325H926" class="wire"/>
+<circle cx="847" cy="325" r="4.2" fill="#173c55"/>
+<text class="port" x="816" y="314" text-anchor="middle">R</text>
+<path d="M847 325V172H1024" class="wire"/>
+<text class="sub" x="936" y="162" text-anchor="middle">R в CU</text>
+<path d="M787 270H812V120H1024" class="wire"/>
+<text class="sub" x="938" y="110" text-anchor="middle">Z в CU</text>
+<rect x="927" y="281" width="108" height="88" rx="6" class="block"/>
+<text class="sig" x="981" y="234" text-anchor="middle">AR_IN</text><path d="M981 241V280" class="ctrl"/>
+<text class="label" x="981" y="321" text-anchor="middle">AR</text>
+<text class="sub" x="981" y="348" text-anchor="middle">32 бита</text>
+<path d="M1035 325H1099" class="wire"/>
+<!-- Single port: byte and word reads or writes -->
+<rect x="1100" y="240" width="311" height="230" rx="6" class="mem"/>
+<text class="teal" x="1255" y="279" text-anchor="middle">Данные и MMIO</text>
+<text class="sub" x="1255" y="304" text-anchor="middle">64 КиБ / один порт</text>
+<text class="port" x="1115" y="331" text-anchor="start">addr</text>
+<text class="port" x="1258" y="361" text-anchor="middle">FFF8    RX</text>
+<text class="port" x="1258" y="389" text-anchor="middle">FFFC    TX</text>
+<text class="port" x="1115" y="434" text-anchor="start">din</text>
+<text class="port" x="1195" y="453" text-anchor="middle">dout</text>
+<text class="sig" x="1256" y="195" text-anchor="middle">READ  WRITE  BYTE</text><path d="M1256 202V239" class="ctrl"/>
+<text class="txt" x="1143" y="122" text-anchor="middle">Ввод</text>
+<path d="M1143 133V239" class="wire"/>
+<text class="txt" x="1363" y="122" text-anchor="middle">Вывод</text>
+<path d="M1363 240V134" class="wire"/>
+<path d="M529 390V510H837Q847 493 857 510H1069V428H1099" class="wire"/>
+<text class="sub" x="674" y="499" text-anchor="middle">Данные для записи</text>
+<!-- Result selection and feedback -->
+<path d="M847 325V581H1267" class="wire"/>
+<text class="sub" x="1028" y="569" text-anchor="middle">Результат АЛУ</text>
+<path d="M1195 470V571Q1212 581 1195 591V647H1267" class="wire"/>
+<text class="sub" x="1176" y="615" text-anchor="end">Чтение</text>
+<text class="port" x="984" y="718" text-anchor="middle">PC из CU</text>
+<path d="M1048 712H1267" class="wire"/>
+<path d="M1268 553 l84 16 v155 l-84 16 Z" class="mux"/>
+<text class="label" x="1310" y="654" text-anchor="middle">WB</text>
+<text class="sig" x="1310" y="512" text-anchor="middle">READ / LINK</text><path d="M1310 519V560" class="ctrl"/>
+<path d="M1352 647H1401V785H357V506" class="wire"/>
+<text class="sub" x="811" y="771" text-anchor="middle">WD  /  запись в регистровый файл</text>
+<text class="label" x="49" y="620" text-anchor="start">Адреса регистров</text>
+<text class="sub" x="49" y="653" text-anchor="start">B выбирает b или d</text>
+<text class="sub" x="49" y="679" text-anchor="start">D выбирает d или r15</text>
+<text class="label" x="427" y="620" text-anchor="start">Адрес памяти</text>
+<text class="sub" x="427" y="653" text-anchor="start">AR получает A + sext(imm16)</text>
+<text class="sub" x="427" y="679" text-anchor="start">Байт при LBU расширяется нулями</text>
+</svg>
