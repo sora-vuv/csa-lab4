@@ -371,14 +371,14 @@ uv run pytest -q
 
 | Исходник | Golden | IM | DM | Выполнено | Такты | Результат |
 |---|---|---:|---:|---:|---:|---|
-| [hello](examples/hello.lisp) | [YAML](golden/hello.yml) | 60 | 19 | 259 | 891 | `Hello, world!` |
+| [hello](examples/hello.lisp) | [YAML](golden/hello.yml) | 59 | 19 | 232 | 812 | `Hello, world!` |
 | [cat](examples/cat.lisp) | [YAML](golden/cat.yml) | 21 | 4 | 24 | 84 | Копия `Hi\n`, останов по EOF |
-| [hello_user_name](examples/hello_user_name.lisp) | [YAML](golden/hello_user_name.yml) | 177 | 120 | 825 | 2835 | Запрос имени, затем `Hello, Alice!` |
-| [sort](examples/sort.lisp) | [YAML](golden/sort.yml) | 427 | 1056 | 1062 | 3595 | `-2 1 3 3` |
+| [hello_user_name](examples/hello_user_name.lisp) | [YAML](golden/hello_user_name.yml) | 202 | 120 | 813 | 2818 | Запрос имени, затем `Hello, Alice!` |
+| [sort](examples/sort.lisp) | [YAML](golden/sort.yml) | 426 | 1056 | 1062 | 3595 | `-2 1 3 3` |
 | [add64](examples/add64.lisp) | [YAML](golden/add64.yml) | 216 | 12 | 414 | 1386 | `4 0` |
 | [power_many](examples/power_many.lisp) | [YAML](golden/power_many.yml) | 479 | 4132 | 1462 | 4924 | `1024 243` |
-| [glob_match](examples/glob_match.lisp) | [YAML](golden/glob_match.yml) | 458 | 1108 | 1160 | 4058 | `1` |
-| [expressions](examples/expressions.lisp) | [YAML](golden/expressions.yml) | 220 | 12 | 406 | 1351 | `T 2 10 13` |
+| [glob_match](examples/glob_match.lisp) | [YAML](golden/glob_match.yml) | 484 | 1108 | 1224 | 4264 | `1` |
+| [expressions](examples/expressions.lisp) | [YAML](golden/expressions.yml) | 219 | 12 | 405 | 1350 | `T 2 10 13` |
 | [fib](examples/fib.lisp) | [YAML](golden/fib.yml) | 238 | 12 | 954 | 3169 | `8` |
 
 Для запуска подставить имя примера вместо `power_many` в команды в начале отчета.
@@ -387,9 +387,10 @@ uv run pytest -q
 
 ### Форматы и ограничения
 
-- `cat` обрабатывает байт за раз без ограничения длины в программе. Модель хранит вход и вывод
-  в памяти хоста. Функция `read-line` останавливается на LF, заменяя его в памяти нулем.
-  Для имени выделено 64 байта с учетом терминатора.
+- `cat` копирует поток байт за байтом. Длина потока ограничена только памятью хоста.
+  Нулевые байты, CR и LF копируются без изменений.
+- `read-line` распознает LF и CRLF. Вместо конца строки в память записывается один нулевой байт.
+  Одиночный CR внутри строки сохраняется. Имя занимает до 63 байт плюс терминатор.
 - Числа вводятся десятичными, с необязательным минусом. Между ними ставится пробел,
   после последнего числа нужен пробел или LF. Иначе очередное чтение порта даст EOF.
   Ожидаются корректные числа из диапазона int32. Входные файлы примеров используют LF.

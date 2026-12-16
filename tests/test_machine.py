@@ -138,4 +138,6 @@ def test_cli(
     trace = log.read_text(encoding="utf-8")
     assert "OUT 48" in trace
     assert '(puts "Hello, world!' in trace
-    assert trace.endswith("HALT ticks=891 instructions=259\n")
+    summary = trace.splitlines()[-1]
+    assert summary.startswith("HALT ticks=")
+    assert int(summary.split()[1].split("=")[1]) == trace.count(" u=")

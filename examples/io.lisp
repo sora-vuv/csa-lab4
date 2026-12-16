@@ -1,22 +1,27 @@
 (defun puts (s)
-  (let ((p s))
+  (let ((p s) (c 0))
     (loop
-      (if (= (load8 p) 0) (return s))
-      (write-byte (load8 p))
+      (if (setq c (load8 p))
+          (write-byte c)
+          (return s))
       (setq p (+ p 1)))))
 
-; Capacity includes the terminating zero. Return -1 on overflow.
+; A CR belongs to the text unless the next byte is LF.
 (defun read-line (buf capacity)
-  (let ((i 0) (c 0))
+  (let ((i 0) (c (read-byte)) (next 0))
     (loop
-      (setq c (read-byte))
+      (if (= c 13)
+          (progn
+            (setq next (read-byte))
+            (if (= next 10) (setq c 10))))
       (if (= c 10)
           (progn
             (store8 (+ buf i) 0)
             (return i)))
       (if (= i (- capacity 1)) (return -1))
       (store8 (+ buf i) c)
-      (setq i (+ i 1)))))
+      (setq i (+ i 1))
+      (setq c (if (= c 13) next (read-byte))))))
 
 (defun read-int ()
   (let ((c (read-byte)) (sign 1) (n 0))

@@ -91,6 +91,14 @@ def test_line_limits() -> None:
     execute("hello_user_name", b"A" * 64 + b"\n", prompt + b"Name too long\n", b"\n")
 
 
+def test_line_endings() -> None:
+    name = b"A" * 63
+    execute("hello_user_name", name + b"\r\n", b"What is your name?\nHello, " + name + b"!\n")
+    execute("glob_match", b"?" * 31 + b"\r\n" + b"a" * 31 + b"\r\nrest", b"1\n", b"rest")
+    execute("glob_match", b"a?b\na\rb\r\n", b"1\n")
+    execute("cat", b"\r\n\0\r", b"\r\n\0\r")
+
+
 @pytest.mark.parametrize(
     "values", [[], [1], [-2, -1, 1, 3], [5, 4, 3, 2, 1], [4, -3, 4, 1, -2147483648, 2147483647]]
 )
