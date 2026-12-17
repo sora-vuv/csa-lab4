@@ -66,7 +66,7 @@ class DataPath:
         if addr >= INPUT:
             if addr == INPUT and byte and not store:
                 if self.pos == len(self.stream):
-                    self.bus = "IN EOF"
+                    self.bus = "IN"
                     return None
                 value = self.stream[self.pos]
                 self.pos += 1
@@ -93,6 +93,28 @@ class DataPath:
         self.bus = f"{'W' if store else 'R'}[{addr:04X}]={value:02X}"
         return value
 
+    def cycle(self, control: int, ir: int, pc: int) -> int | None:
+        """Read the old register values before latching the result."""
+        d = (ir >> 20) & 15
+        x = self.reg[(ir >> 16) & 15]
+        y = self.reg[d if control & mc.WRITE else (ir >> 12) & 15]
+        result = alu(control & mc.ALU_MASK, x, y, ir)
+        self.bus = ""
+        data = result
+        if control & (mc.READ | mc.WRITE):
+            value = self.access(control, y)
+            if value is None:
+                return None
+            data = value
+        if control & mc.AR_IN:
+            self.ar = result
+        if control & mc.REG_IN:
+            if control & mc.LINK:
+                self.write_reg(RA, pc)
+            else:
+                self.write_reg(d, data)
+        return result
+
 
 class ControlUnit:
     def __init__(self, image: Image, stream: bytes = b"") -> None:
@@ -103,81 +125,70 @@ class ControlUnit:
         self.ticks = self.instructions = 0
         self.reason = ""
         self.instr_pc = self.last_mpc = self.result = 0
+        self.control = mc.ROM[0]
 
     def tick(self) -> None:
-        if self.reason:
+        if self.reason and self.reason != "LIMIT":
             raise RuntimeError(f"stopped: {self.reason}")
-        dp = self.dp
+        self.reason = ""
+        pc, ir = self.pc, self.ir
         self.last_mpc = self.mpc
-        control = mc.ROM[self.mpc]
-        ir = self.ir
-        d = (ir >> 20) & 15
-        x = dp.reg[(ir >> 16) & 15]
-        y = dp.reg[d if control & mc.WRITE else (ir >> 12) & 15]
-        self.result = alu(control & 15, x, y, ir)
-        dp.bus = ""
+        self.control = mc.ROM[self.mpc]
+        self.ticks += 1
+        result = self.dp.cycle(self.control, ir, pc)
+        if result is None:
+            self.reason = "EOF"
+            return
+        self.result = result
 
-        pc = self.pc
-        pc_sel = control & 0x70
+        if self.control & mc.IR_IN:
+            if pc >= SIZE or pc % 4:
+                raise MemoryError(f"invalid PC 0x{pc:08X}")
+            self.instr_pc = pc
+            self.ir = WORD.unpack_from(self.im, pc)[0]
+
+        pc_sel = self.control & mc.PC_MASK
         if pc_sel == mc.PC_INC:
-            pc = (pc + 4) & MASK
+            self.pc = (pc + 4) & MASK
         elif pc_sel == mc.PC_JUMP:
-            pc = ir & 0xFFFFFF
-        elif pc_sel == mc.PC_ZERO and self.result == 0:
-            pc = ir & 0xFFFF
+            self.pc = ir & 0xFFFFFF
+        elif pc_sel == mc.PC_ZERO and result == 0:
+            self.pc = ir & 0xFFFF
         elif pc_sel == mc.PC_REG:
-            pc = self.result
+            self.pc = result
 
-        seq = control & 0xC000
+        seq = self.control & mc.SEQ_MASK
         if seq == mc.NEXT:
             self.mpc += 1
         elif seq == mc.DISPATCH:
             self.mpc = mc.entry(ir >> 24)
-        elif seq == mc.STOP:
-            self.reason = "HALT" if not ir else "ILLEGAL"
-        else:
+        elif seq == mc.FETCH:
             self.mpc = 0
-
-        self.ticks += 1
-        if control & mc.IR_IN:
-            if self.pc >= SIZE or self.pc % 4:
-                raise MemoryError(f"invalid PC 0x{self.pc:08X}")
-            self.instr_pc = self.pc
-            self.ir = WORD.unpack_from(self.im, self.pc)[0]
-        if control & mc.AR_IN:
-            dp.ar = self.result
-        writeback = self.result
-        if control & (mc.READ | mc.WRITE):
-            data = dp.access(control, y)
-            if data is None:
-                self.reason = "EOF"
-                return
-            writeback = data
-        if control & mc.REG_IN:
-            if control & mc.LINK:
-                dp.write_reg(RA, self.pc)
-            else:
-                dp.write_reg(d, writeback)
-        self.pc = pc
-        if not self.mpc or self.reason == "HALT":
             self.instructions += 1
+        else:
+            self.reason = "HALT" if ir == 0 else "ILLEGAL"
+            if self.reason == "HALT":
+                self.instructions += 1
 
     def trace(self) -> str:
         index = self.instr_pc // 4
         src = self.source[index] if index < len(self.source) else "-"
-        regs = " ".join(f"{x:08X}" for x in self.dp.reg)
+        regs = " ".join(f"r{i}={v:X}" for i, v in enumerate(self.dp.reg) if v)
         try:
             instruction = mnemonic(self.ir)
         except ValueError:
             instruction = "illegal"
-        return (
-            f"{self.ticks:06} u={self.last_mpc:03X}/{mc.ROM[self.last_mpc]:04X}->{self.mpc:03X}"
-            f" pc={self.pc:04X} ir={self.ir:08X} @{self.instr_pc:04X} {instruction}"
-            f" ar={self.dp.ar:04X} alu={self.result:08X} z={int(self.result == 0)}"
-            f" r=[{regs}] {self.dp.bus or '-'} {self.reason or '-'} | {src}"
-        )
+        state = f"pc={self.pc:04X} ar={self.dp.ar:04X}"
+        if mc.uses_alu(self.control):
+            state += f" alu={self.result:08X} z={int(self.result == 0)}"
+        micro = f"{self.ticks:06} u={self.last_mpc:03X}/{self.control:04X}->{self.mpc:03X}"
+        action = " ".join(filter(None, (mc.signals(self.control), self.dp.bus, self.reason)))
+        code = f"@{self.instr_pc:04X} {self.ir:08X} {instruction} | {src}"
+        return f"{micro} {action}\n  {code}\n  {state} {regs}"
 
     def run(self, limit: int | None = None, observe: Callable[[], None] | None = None) -> bytes:
+        if self.reason == "LIMIT":
+            self.reason = ""
         while not self.reason and (limit is None or self.ticks < limit):
             self.tick()
             if observe is not None:

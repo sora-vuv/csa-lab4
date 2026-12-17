@@ -82,6 +82,62 @@ def test_bus_and_pause() -> None:
     assert cpu.ticks == 17
 
 
+def test_limit_can_resume_at_each_cycle() -> None:
+    code = (
+        encode(Op.LI, 2, imm=INPUT),
+        encode(Op.LBU, 3, 2),
+        encode(Op.LI, 2, imm=OUTPUT),
+        encode(Op.SB, 3, 2),
+        0,
+    )
+    cpu = cpu_with(*code, stdin=b"XY")
+    for limit in range(1, 17):
+        cpu.run(limit)
+        assert cpu.reason == "LIMIT"
+        assert cpu.ticks == limit
+        assert cpu.dp.pos == int(limit >= 7)
+        assert bytes(cpu.dp.output) == (b"X" if limit >= 14 else b"")
+    cpu.tick()
+    assert cpu.reason == "HALT"
+    assert cpu.instructions == 5
+
+
+def test_fetch_does_not_report_the_previous_alu_result() -> None:
+    cpu = cpu_with(encode(Op.ADD, 3, 1, 2), encode(Op.LI, 4, imm=5))
+    cpu.dp.reg[1:3] = [10, 11]
+    cpu.run(3)
+    assert "alu=00000015" in cpu.trace()
+    cpu.tick()
+    assert "li r4, 5" in cpu.trace()
+    assert "alu=" not in cpu.trace()
+
+
+def test_rom_layout_and_port_conflicts() -> None:
+    assert len(mc.ROM) == 514
+    assert mc.ROM[:2] == (0x4090, 0x8000)
+    for word in mc.ROM:
+        assert 0 <= word < 65536
+        assert not (word & mc.WRITE and word & mc.READ)
+        assert not (word & mc.AR_IN and word & (mc.READ | mc.WRITE))
+        assert not (word & mc.LINK and word & mc.READ)
+    for op in MEMORY:
+        first, second = mc.ROM[mc.entry(op) : mc.entry(op) + 2]
+        assert first == 0x410B
+        assert bool(second & mc.BYTE) == (op in (Op.LBU, Op.SB))
+        assert bool(second & mc.WRITE) == (op in (Op.SW, Op.SB))
+        assert bool(second & mc.READ) == bool(second & mc.REG_IN) == (op in (Op.LW, Op.LBU))
+
+
+def test_eof_leaves_the_destination_intact() -> None:
+    cpu = cpu_with(encode(Op.LI, 2, imm=INPUT), encode(Op.LBU, 3, 2))
+    cpu.dp.reg[3] = 123
+    cpu.run(7)
+    assert (cpu.reason, cpu.ticks, cpu.instructions) == ("EOF", 7, 1)
+    assert cpu.dp.reg[3] == 123
+    assert cpu.dp.pos == 0
+    assert "IN EOF" in cpu.trace()
+
+
 def test_separate_memories_and_r0() -> None:
     cpu = cpu_with(encode(Op.LI, 0, imm=42), encode(Op.LI, 1, imm=42), encode(Op.SW, 1), encode(Op.LW, 3), 0)
     first = cpu.im[:4]
@@ -99,6 +155,27 @@ def test_branch(x: int, pc: int) -> None:
     cpu.run(3)
     assert cpu.reason == "LIMIT"
     assert cpu.pc == pc
+
+
+@pytest.mark.parametrize("op", [Op.JMP, Op.JAL])
+def test_target_is_not_truncated_to_16_bits(op: Op) -> None:
+    with pytest.raises(ValueError, match="instruction address"):
+        encode(op, imm=0x10000)
+    cpu = cpu_with((int(op) << 24) | 0x10000)
+    cpu.run(3)
+    assert cpu.pc == 0x10000
+    with pytest.raises(MemoryError, match="invalid PC"):
+        cpu.tick()
+
+
+def test_call_and_return_latch_the_old_pc() -> None:
+    cpu = cpu_with(encode(Op.JAL, imm=8), 0, encode(Op.JR, a=RA))
+    cpu.run(3)
+    assert (cpu.pc, cpu.dp.reg[RA], cpu.control) == (8, 4, 0x2220)
+    cpu.run(6)
+    assert cpu.pc == 4
+    cpu.run(9)
+    assert cpu.reason == "HALT"
 
 
 def test_rom_controls_execution(monkeypatch: pytest.MonkeyPatch) -> None:

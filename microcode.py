@@ -20,7 +20,10 @@ class Alu(IntEnum):
     ADDR = 11
 
 
-# PC source, bits 6:4. Zero holds the current PC.
+ALU_MASK = 0x000F
+PC_MASK = 0x0070
+SEQ_MASK = 0xC000
+
 PC_INC = 1 << 4
 PC_JUMP = 2 << 4
 PC_ZERO = 3 << 4
@@ -33,7 +36,7 @@ WRITE = 1 << 11
 BYTE = 1 << 12
 LINK = 1 << 13
 
-# Next microaddress, bits 15:14. Zero goes to fetch.
+FETCH = 0
 NEXT = 1 << 14
 DISPATCH = 2 << 14
 STOP = 3 << 14
@@ -41,6 +44,34 @@ STOP = 3 << 14
 
 def entry(opcode: int) -> int:
     return 2 + 2 * opcode
+
+
+def uses_alu(word: int) -> bool:
+    if (word & PC_MASK) in (PC_ZERO, PC_REG) or word & AR_IN:
+        return True
+    return bool(word & REG_IN and not word & (READ | LINK))
+
+
+def signals(word: int) -> str:
+    names = []
+    if uses_alu(word):
+        names.append(Alu(word & ALU_MASK).name)
+    pc = (word & PC_MASK) >> 4
+    if pc:
+        names.append(("", "PC+4", "JUMP", "BZ", "JR")[pc])
+    for bit, name in (
+        (IR_IN, "IR_IN"),
+        (AR_IN, "AR_IN"),
+        (REG_IN, "REG_IN"),
+        (READ, "READ"),
+        (WRITE, "WRITE"),
+        (BYTE, "BYTE"),
+        (LINK, "LINK"),
+    ):
+        if word & bit:
+            names.append(name)
+    names.append(("FETCH", "NEXT", "DISPATCH", "STOP")[word >> 14])
+    return " ".join(names)
 
 
 def build_rom() -> tuple[int, ...]:
